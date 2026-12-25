@@ -368,7 +368,7 @@ ${FAVICON_LINK}
       </div>
       ${pwErr ? `<div class="pwrow" style="color:var(--red)">[ERROR] 当前密码不对，没改成</div>` : ""}` : `<div class="pwrow"><span>[ADMIN] 管理员入口</span><a href="/login" style="margin-left:auto"><button class="btn" type="button">管理员登录</button></a></div>`}
 
-      ${admin ? `<div class="pwrow" style="flex-direction:column;align-items:stretch;gap:8px">
+      <div class="pwrow" style="flex-direction:column;align-items:stretch;gap:8px">
         <span>[TEXT] 文字分享：输入文字生成链接和二维码，手机扫码就能看</span>
         <input id="note-title" placeholder="标题（可选）">
         <textarea id="note-content" rows="4" placeholder="在这里输入要分享的文字…" style="background:#04070b;border:1px solid var(--line);border-radius:6px;color:var(--text);padding:9px 10px;font:inherit;outline:none;resize:vertical"></textarea>
@@ -378,7 +378,7 @@ ${FAVICON_LINK}
         </div>
         <div id="note-result2" style="display:none;text-align:center"></div>
       </div>
-      ${notes.length ? `<div class="list-title">ls ./texts — 共 ${notes.length} 段文字</div>${noteCards}` : ""}` : ""}
+      ${admin && notes.length ? `<div class="list-title">ls ./texts — 共 ${notes.length} 段文字</div>${noteCards}` : ""}
       <div id="note-result" style="display:none;text-align:center;margin-bottom:16px"></div>
       <div id="progress">
         <div class="pname" id="pname"></div>
@@ -554,7 +554,7 @@ ${FAVICON_LINK}
     const { id } = await r.json();
     showToast('[OK] 已生成，扫码就能看');
     showQr(id);
-    setTimeout(() => location.reload(), 4000);
+    if (${admin}) setTimeout(() => location.reload(), 4000);
   }
   document.getElementById('preview').addEventListener('click', (e) => { if (e.target.id === 'preview') closePreview(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
@@ -1010,7 +1010,7 @@ Bun.serve({
       if (req.method === "POST" && url.pathname === "/upload-url") return await handleUploadUrl(req);
       if (req.method === "POST" && url.pathname === "/complete") return await handleComplete(req);
       if (req.method === "POST" && url.pathname.startsWith("/set-file-password/")) return await handleSetFilePassword(url.pathname.slice(19), req);
-      if (req.method === "POST" && url.pathname === "/text") return isAuthed(req) ? await handleCreateNote(req) : Response.json({ error: "需要先登录" }, { status: 401 });
+      if (req.method === "POST" && url.pathname === "/text") return await handleCreateNote(req);
       if (req.method === "GET" && url.pathname.startsWith("/t/")) return await renderNotePage(url.pathname.slice(3), req);
       if (req.method === "POST" && url.pathname.startsWith("/text-delete/")) {
         if (!isAuthed(req)) return new Response("需要先登录", { status: 401 });
