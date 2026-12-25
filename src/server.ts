@@ -71,6 +71,23 @@ await sql`
   )
 `;
 
+// 公开上传限额：非管理员单文件 100MB、每个 IP 每天最多传 1GB
+const PUBLIC_MAX_FILE = 100 * 1024 * 1024;
+const PUBLIC_DAILY_LIMIT = 1024 * 1024 * 1024;
+await sql`CREATE TABLE IF NOT EXISTS ip_uploads (ip TEXT NOT NULL, day DATE NOT NULL, bytes BIGINT NOT NULL DEFAULT 0, PRIMARY KEY (ip, day))`;
+async function publicQuotaLeft(req: Request): Promise<number> {
+  const rows = (await sql`SELECT bytes FROM ip_uploads WHERE ip = ${clientIp(req)} AND day = CURRENT_DATE`) as {bytes:number}[];
+  return PUBLIC_DAILY_LIMIT - (rows.length ? Number(rows[0]!.bytes) : 0);
+}
+async function recordPublicUpload(req: Request, bytes: number): Promise<void> {
+  await sql`INSERT INTO ip_uploads (ip, day, bytes) VALUES (${clientIp(req)}, CURRENT_DATE, ${bytes}) ON CONFLICT (ip, day) DO UPDATE SET bytes = ip_uploads.bytes + ${bytes}`;
+}
+async function checkPublicUpload(req: Request, size: number): Promise<Response | null> {
+  if (isAuthed(req)) return null;
+  if (size > PUBLIC_MAX_FILE) return Response.json({ error: "非管理员单个文件上限 100MB" }, { status: 413 });
+  if (size > await publicQuotaLeft(req)) return Response.json({ error: "今天这个 IP 的上传额度（1GB）已用完，明天再来" }, { status: 429 });
+  return null;
+}
 function hashPassword(pw: string): string {
   return new Bun.CryptoHasher("sha256").update(pw).digest("hex");
 }
@@ -139,7 +156,7 @@ async function listFiles(): Promise<FileRow[]> {
   `) as FileRow[];
 }
 
-async function renderHome(url?: URL): Promise<Response> {
+async function renderHome(url?: URL, admin = true): Promise<Response> {
   const pwErr = url?.searchParams.has("pwerr") ?? false;
   const files = await listFiles();
   const notes = (await sql`SELECT id, title, content, password, created_at FROM text_notes ORDER BY created_at DESC`) as {id:string;title:string;content:string;password:string|null;created_at:string}[];
@@ -320,29 +337,28 @@ ${FAVICON_LINK}
   <div class="term">
     <div class="term-bar">
       <span class="dot r"></span><span class="dot y"></span><span class="dot g"></span>
-      <span class="term-title">guest@fileshare: ~/share — bash</span>
+      <span class="term-title">文件分享站</span>
       ${adminPwHash ? `<form method="post" action="/logout" style="margin-left:auto"><button class="btn" type="submit">退出登录</button></form>` : ""}
     </div>
     <div class="term-body">
-      <div class="prompt"><span class="user">guest@fileshare</span>:<span class="path">~/share</span>$ ./fileshare --serve</div>
-      <h1>文件分享站<span class="en">FILESHARE</span><span class="cursor"></span></h1>
+            <h1>文件分享站<span class="en">FILESHARE</span><span class="cursor"></span></h1>
       <div class="tagline">// 上传文件生成分享链接，别人点开就能下载</div>
 
-      <div class="usage">
+      ${admin ? `<div class="usage">
         <div class="usage-top"><span>[STORAGE] 桶存储</span><span>已用 <b>${fmtSize(total)}</b> · 共 ${files.length} 个文件</span></div>
         <div class="ascii">[${asciiBar}]</div>
-      </div>
+      </div>` : `<div class="usage"><div class="usage-top"><span>[PUBLIC] 公开上传</span><span>单文件上限 <b>100MB</b> · 每 IP 每天 <b>1GB</b></span></div></div>`}
 
       <div id="drop">
         <div class="icon">
           <svg viewBox="0 0 24 24" fill="none" stroke="#00ff9d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
         </div>
         <div class="big">[+] 把文件拖到这里，或点击选择文件</div>
-        <div class="small">支持任意类型 · 单个文件上限 1GB（建议 100MB 以内，传得更快更稳）· 上传后自动生成分享链接</div>
+        <div class="small">${admin ? "支持任意类型 · 单个文件上限 1GB · 上传后自动生成分享链接" : "支持任意类型 · 单个文件上限 100MB · 每 IP 每天最多 1GB · 上传后自动生成分享链接"}</div>
         <input id="file" type="file" style="display:none">
       </div>
 
-      <div class="pwrow">
+      ${admin ? `<div class="pwrow">
         <span>[ADMIN] 网站登录密码</span>
         <form method="post" action="/set-password" style="display:flex;gap:8px;flex:1;min-width:0">
           ${adminPwHash ? `<input name="old" type="password" placeholder="当前密码">` : ""}
@@ -350,9 +366,9 @@ ${FAVICON_LINK}
           <button class="btn" type="submit">${adminPwHash ? "修改" : "设置"}</button>
         </form>
       </div>
-      ${pwErr ? `<div class="pwrow" style="color:var(--red)">[ERROR] 当前密码不对，没改成</div>` : ""}
+      ${pwErr ? `<div class="pwrow" style="color:var(--red)">[ERROR] 当前密码不对，没改成</div>` : ""}` : `<div class="pwrow"><span>[ADMIN] 管理员入口</span><a href="/login" style="margin-left:auto"><button class="btn" type="button">管理员登录</button></a></div>`}
 
-      <div class="pwrow" style="flex-direction:column;align-items:stretch;gap:8px">
+      ${admin ? `<div class="pwrow" style="flex-direction:column;align-items:stretch;gap:8px">
         <span>[TEXT] 文字分享：输入文字生成链接和二维码，手机扫码就能看</span>
         <input id="note-title" placeholder="标题（可选）">
         <textarea id="note-content" rows="4" placeholder="在这里输入要分享的文字…" style="background:#04070b;border:1px solid var(--line);border-radius:6px;color:var(--text);padding:9px 10px;font:inherit;outline:none;resize:vertical"></textarea>
@@ -360,15 +376,16 @@ ${FAVICON_LINK}
           <input id="note-pw" type="password" placeholder="访问密码（可选）" style="flex:1">
           <button class="btn primary" onclick="createNote()">生成分享</button>
         </div>
-        <div id="note-result" style="display:none;text-align:center"></div>
+        <div id="note-result2" style="display:none;text-align:center"></div>
       </div>
-      ${notes.length ? `<div class="list-title">ls ./texts — 共 ${notes.length} 段文字</div>${noteCards}` : ""}
+      ${notes.length ? `<div class="list-title">ls ./texts — 共 ${notes.length} 段文字</div>${noteCards}` : ""}` : ""}
+      <div id="note-result" style="display:none;text-align:center;margin-bottom:16px"></div>
       <div id="progress">
         <div class="pname" id="pname"></div>
         <div id="pfill-wrap"><div id="pfill"></div></div>
       </div>
 
-      ${files.length === 0 ? `
+      ${!admin ? "" : files.length === 0 ? `
       <div class="empty">
         <div class="big">[ EMPTY ]</div>
         <div>还没有文件，先上传一个试试</div>
@@ -376,7 +393,7 @@ ${FAVICON_LINK}
       <div class="list-title">ls ./files — 共 ${files.length} 个文件</div>
       ${cards}`}
 
-      <footer>// 知道链接的人都能上传和下载，别把网址到处公开<br>// 免费档每月下载流量 10GB，超了当月暂停、下月恢复</footer>
+      <footer>// 上传后把链接发给别人就能下载<br>// 非管理员单文件上限 100MB，每 IP 每天最多 1GB</footer>
     </div>
   </div>
 </div>
@@ -426,8 +443,11 @@ ${FAVICON_LINK}
       const c = await fetch('/complete', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, name: file.name, type: file.type, size: file.size }) });
       if (!c.ok) throw new Error('complete');
       progress.style.display = 'none';
-      showToast('[OK] 上传成功');
-      setTimeout(() => location.reload(), 500);
+      showToast('[OK] 上传成功，链接已复制');
+      try { await navigator.clipboard.writeText(location.origin + '/f/' + id); } catch {}
+      const box = document.getElementById('note-result');
+      if (box) { box.style.display='block'; box.innerHTML = '<div style="word-break:break-all">分享链接：' + location.origin + '/f/' + id + '</div><img alt="二维码" style="background:#fff;padding:8px;border-radius:8px;margin-top:8px" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(location.origin + '/f/' + id) + '">'; }
+      if (${admin}) setTimeout(() => location.reload(), 500);
     } catch (e) {
       // 直传不行（比如桶不允许浏览器直传）就走服务器转发
       uploadViaServer(file);
@@ -545,6 +565,9 @@ ${FAVICON_LINK}
 }
 
 async function handleUpload(req: Request): Promise<Response> {
+  const declaredCheck = Number(req.headers.get("content-length") ?? 0);
+  const denied0 = await checkPublicUpload(req, declaredCheck);
+  if (denied0) return denied0;
   // 前端把文件本身作为请求体发过来，文件名/类型放在请求头里。
   // 服务端把收到的内容流式转发到桶存储（预签名直传），不把整个文件读进内存，
   // 大文件也不会撑爆实例；转发时顺便数一下字节数，超上限就中断。
@@ -595,6 +618,7 @@ async function handleUpload(req: Request): Promise<Response> {
     INSERT INTO file_meta (id, name, mime, size)
     VALUES (${id}, ${name}, ${mime}, ${size})
   `;
+  if (!isAuthed(req)) await recordPublicUpload(req, size);
   return Response.json({ id, url: "/f/" + id });
 }
 
@@ -606,6 +630,8 @@ async function handleUploadUrl(req: Request): Promise<Response> {
   const size = Number(body.size ?? 0);
   if (!name || !(size > 0)) return Response.json({ error: "缺少文件信息" }, { status: 400 });
   if (size > MAX_FILE_SIZE) return Response.json({ error: `文件太大了，单个文件上限 ${fmtSize(MAX_FILE_SIZE)}` }, { status: 413 });
+  const denied = await checkPublicUpload(req, size);
+  if (denied) return denied;
   const id = newId();
   const url = s3.presign(id, { method: "PUT", expiresIn: 3600 });
   return Response.json({ id, url });
@@ -620,7 +646,10 @@ async function handleComplete(req: Request): Promise<Response> {
   const obj = s3.file(id);
   if (!(await obj.exists())) return Response.json({ error: "文件还没传完" }, { status: 400 });
   const size = obj.size > 0 ? obj.size : Number(body.size ?? 0);
+  const denied2 = await checkPublicUpload(req, size);
+  if (denied2) { try { await s3.delete(id); } catch {} return denied2; }
   await sql`INSERT INTO file_meta (id, name, mime, size) VALUES (${id}, ${name}, ${mimeFor(name, body.type || "")}, ${size})`;
+  if (!isAuthed(req)) await recordPublicUpload(req, size);
   return Response.json({ id, url: `/f/${id}` });
 }
 
@@ -649,7 +678,7 @@ ${FAVICON_LINK}
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>guest@fileshare: ~/share — bash</span></div>
+  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>文件分享站</span></div>
   <div class="body">
     <div class="big">[LOGIN] 文件分享站</div>
     <div class="sub">输入登录密码后才能管理文件</div>
@@ -736,7 +765,7 @@ ${FAVICON_LINK}
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>guest@fileshare: ~/share — bash</span></div>
+  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>文件分享站</span></div>
   <div class="body">
     <div class="big">[LOCKED] 这个文件有密码</div>
     <div class="fname">${esc(name)}</div>
@@ -833,7 +862,7 @@ ${FAVICON_LINK}
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>guest@fileshare: ~/share — bash</span></div>
+  <div class="bar"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span><span>文件分享站</span></div>
   <div class="body">
     <div class="fname">${esc(f.name)}</div>
     <div class="fsub">${fmtSize(Number(f.size))} · ${new Date(f.created_at).toLocaleString("zh-CN", { hour12: false })}</div>
@@ -975,10 +1004,11 @@ Bun.serve({
       if (req.method === "POST" && url.pathname === "/logout") return handleLogout();
       if (req.method === "POST" && url.pathname === "/set-password") return await handleSetPassword(req);
       // 管理区（首页、上传、删除）要先登录；没设登录密码时 isAuthed 直接放行
-      if (req.method === "GET" && url.pathname === "/") return isAuthed(req) ? await renderHome(url) : renderLoginPage();
-      if (req.method === "POST" && url.pathname === "/upload") return isAuthed(req) ? await handleUpload(req) : Response.json({ error: "需要先登录" }, { status: 401 });
-      if (req.method === "POST" && url.pathname === "/upload-url") return isAuthed(req) ? await handleUploadUrl(req) : Response.json({ error: "需要先登录" }, { status: 401 });
-      if (req.method === "POST" && url.pathname === "/complete") return isAuthed(req) ? await handleComplete(req) : Response.json({ error: "需要先登录" }, { status: 401 });
+      if (req.method === "GET" && url.pathname === "/login") return isAuthed(req) ? Response.redirect(new URL("/", req.url), 303) : renderLoginPage();
+      if (req.method === "GET" && url.pathname === "/") return await renderHome(url, isAuthed(req));
+      if (req.method === "POST" && url.pathname === "/upload") return await handleUpload(req);
+      if (req.method === "POST" && url.pathname === "/upload-url") return await handleUploadUrl(req);
+      if (req.method === "POST" && url.pathname === "/complete") return await handleComplete(req);
       if (req.method === "POST" && url.pathname.startsWith("/set-file-password/")) return await handleSetFilePassword(url.pathname.slice(19), req);
       if (req.method === "POST" && url.pathname === "/text") return isAuthed(req) ? await handleCreateNote(req) : Response.json({ error: "需要先登录" }, { status: 401 });
       if (req.method === "GET" && url.pathname.startsWith("/t/")) return await renderNotePage(url.pathname.slice(3), req);
