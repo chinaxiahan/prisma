@@ -219,34 +219,34 @@ ${FAVICON_LINK}
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
   :root {
-    --bg: #05080d;
-    --panel: #0a0f16;
-    --panel2: #0d141f;
-    --line: #1c2b3a;
-    --green: #00ff9d;
-    --cyan: #00d4ff;
-    --dim: #5f7a8c;
-    --text: #c9e7d4;
-    --red: #ff3860;
+    --bg: #141833;
+    --panel: rgba(27,35,64,.82);
+    --panel2: rgba(35,45,80,.75);
+    --line: rgba(255,255,255,.14);
+    --green: #7df1dc;
+    --cyan: #8ecbff;
+    --dim: #a8b1be;
+    --text: #f1faff;
+    --red: #ff7d9c;
   }
   body {
     font-family: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, "PingFang SC", "Microsoft YaHei", monospace;
     background:
-      linear-gradient(rgba(0,255,157,.035) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(0,255,157,.035) 1px, transparent 1px),
-      radial-gradient(900px 500px at 50% -10%, rgba(0,212,255,.10), transparent 60%),
-      var(--bg);
-    background-size: 36px 36px, 36px 36px, 100% 100%, 100% 100%;
+      radial-gradient(ellipse at 5% 0%, rgba(125,241,220,.22), transparent 46%),
+      radial-gradient(ellipse at 96% 14%, rgba(150,110,255,.28), transparent 53%),
+      radial-gradient(ellipse at 50% 110%, rgba(60,140,255,.25), transparent 55%),
+      linear-gradient(160deg,#10132d,#141833 55%,#1a1f45);
+    background-attachment: fixed;
     color: var(--text);
     min-height: 100vh;
   }
   body::after {
     content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 50;
-    background: repeating-linear-gradient(0deg, rgba(0,0,0,.14) 0 1px, transparent 1px 3px);
+    background: none;
     mix-blend-mode: overlay;
   }
   .wrap { max-width: 880px; margin: 0 auto; padding: 32px 16px 56px; position: relative; z-index: 1; }
-  .term { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; box-shadow: 0 0 0 1px rgba(0,255,157,.06), 0 18px 50px rgba(0,0,0,.55); }
+  .term { background: var(--panel); border: 1px solid var(--line); border-radius: 22px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,.18), 0 18px 50px rgba(0,0,0,.55); backdrop-filter: saturate(135%) blur(14px); }
   .term-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--panel2); border-bottom: 1px solid var(--line); }
   .dot { width: 11px; height: 11px; border-radius: 50%; }
   .dot.r { background: #ff5f57; } .dot.y { background: #febc2e; } .dot.g { background: #28c840; }
