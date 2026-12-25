@@ -16,6 +16,33 @@ const s3 = new Bun.S3Client({
 
 const MAX_FILE_SIZE = 1024 * 1024 * 1024; // 单个文件上限 1GB（流式传输，不占内存）
 
+// 网站图标（favicon）：和导航站里「文件共享」条目同一个图标，内嵌成 base64，免得再托管文件
+const FAVICON_PNG = Buffer.from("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", "base64");
+const FAVICON_LINK = `<link rel="icon" type="image/png" href="/favicon.ico">`;
+
+// 防爆破：同一个 IP 密码错 5 次就锁 10 分钟（登录和文件解锁都算，内存计数，重启清零）
+const FAIL_LIMIT = 5;
+const LOCK_MS = 10 * 60 * 1000;
+const failMap = new Map<string, { count: number; lockedUntil: number }>();
+function clientIp(req: Request): string {
+  const xff = req.headers.get("x-forwarded-for") ?? "";
+  return xff.split(",")[0]?.trim() || req.headers.get("x-real-ip") || "unknown";
+}
+function lockRemainMin(key: string): number {
+  const e = failMap.get(key);
+  if (!e || e.lockedUntil <= Date.now()) return 0;
+  return Math.ceil((e.lockedUntil - Date.now()) / 60000);
+}
+function recordFail(key: string): void {
+  const now = Date.now();
+  const e = failMap.get(key) ?? { count: 0, lockedUntil: 0 };
+  if (e.lockedUntil && e.lockedUntil <= now) { e.count = 0; e.lockedUntil = 0; }
+  e.count += 1;
+  if (e.count >= FAIL_LIMIT) e.lockedUntil = now + LOCK_MS;
+  failMap.set(key, e);
+  if (failMap.size > 10000) failMap.clear(); // 防内存被刷爆
+}
+
 await sql`
   CREATE TABLE IF NOT EXISTS file_meta (
     id TEXT PRIMARY KEY,
@@ -138,6 +165,7 @@ async function renderHome(url?: URL): Promise<Response> {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${FAVICON_LINK}
 <title>文件分享站 // FILESHARE</title>
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -534,12 +562,13 @@ async function handleComplete(req: Request): Promise<Response> {
 }
 
 // 网站登录页：设了登录密码后，没登录的人打开首页先看到这个
-function renderLoginPage(wrong = false): Response {
+function renderLoginPage(wrong = false, lockedMin = 0): Response {
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${FAVICON_LINK}
 <title>登录 · 文件分享站</title>
 <style>
   body { margin:0; min-height:100vh; background:#04070b; color:#c8f7e3; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; display:flex; align-items:center; justify-content:center; padding:18px; box-sizing:border-box; }
@@ -565,7 +594,7 @@ function renderLoginPage(wrong = false): Response {
       <input type="password" name="password" placeholder="登录密码" autofocus>
       <button type="submit">登录</button>
     </form>
-    <div class="err">${wrong ? "[ERROR] 密码不对，再试一次" : ""}</div>
+    <div class="err">${lockedMin ? `[ERROR] 试错太多次了，${lockedMin} 分钟后再试` : wrong ? "[ERROR] 密码不对，再试一次" : ""}</div>
   </div>
 </div>
 </body>
@@ -574,9 +603,16 @@ function renderLoginPage(wrong = false): Response {
 }
 
 async function handleLogin(req: Request): Promise<Response> {
+  const key = `login:${clientIp(req)}`;
+  const locked = lockRemainMin(key);
+  if (locked) return renderLoginPage(false, locked);
   const form = await req.formData().catch(() => null);
   const pw = String(form?.get("password") ?? "");
-  if (!adminPwHash || hashPassword(pw) !== adminPwHash) return renderLoginPage(true);
+  if (!adminPwHash || hashPassword(pw) !== adminPwHash) {
+    recordFail(key);
+    return renderLoginPage(true, lockRemainMin(key));
+  }
+  failMap.delete(key);
   return new Response(null, {
     status: 303,
     headers: { location: "/", "set-cookie": `fs_admin=${adminToken()}; HttpOnly; Path=/; Max-Age=604800; SameSite=Lax` },
@@ -619,6 +655,7 @@ function renderPasswordPage(id: string, name: string, wrong = false): Response {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${FAVICON_LINK}
 <title>需要密码 · 文件分享站</title>
 <style>
   body { margin:0; min-height:100vh; background:#04070b; color:#c8f7e3; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; display:flex; align-items:center; justify-content:center; padding:18px; box-sizing:border-box; }
@@ -664,6 +701,13 @@ async function handleSetFilePassword(id: string, req: Request): Promise<Response
 
 // 输对密码后给浏览器发一张通行证（cookie），之后下载/预览就不再拦
 async function handleUnlock(id: string, req: Request): Promise<Response> {
+  const key = `unlock:${clientIp(req)}`;
+  const locked = lockRemainMin(key);
+  if (locked) {
+    const isJson0 = (req.headers.get("content-type") ?? "").includes("application/json");
+    if (isJson0) return Response.json({ error: `试错太多次了，${locked} 分钟后再试` }, { status: 429 });
+    return new Response(`试错太多次了，${locked} 分钟后再试`, { status: 429 });
+  }
   const rows = (await sql`SELECT name, password FROM file_meta WHERE id = ${id}`) as { name: string; password: string | null }[];
   if (rows.length === 0) return new Response("文件不存在", { status: 404 });
   const f = rows[0]!;
@@ -678,9 +722,11 @@ async function handleUnlock(id: string, req: Request): Promise<Response> {
   }
   // 新密码存明文直接比；旧版存的是哈希，也认（老文件不用重传）
   if (!f.password || (pw !== f.password && hashPassword(pw) !== f.password)) {
+    recordFail(key);
     if (isJson) return Response.json({ error: "密码不对" }, { status: 401 });
     return renderPasswordPage(id, f.name, true);
   }
+  failMap.delete(key);
   const cookie = `fs_unlock_${id}=${unlockToken(id, f.password)}; HttpOnly; Path=/; Max-Age=86400; SameSite=Lax`;
   if (isJson) return Response.json({ ok: true }, { headers: { "set-cookie": cookie } });
   return new Response(null, { status: 303, headers: { location: `/f/${id}`, "set-cookie": cookie } });
@@ -699,6 +745,7 @@ function renderSharePage(id: string, f: { name: string; mime: string; size: numb
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+${FAVICON_LINK}
 <title>${esc(f.name)} · 文件分享站</title>
 <style>
   body { margin:0; min-height:100vh; background:#04070b; color:#c8f7e3; font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; display:flex; align-items:center; justify-content:center; padding:18px; box-sizing:border-box; }
@@ -835,6 +882,9 @@ Bun.serve({
         const lib = PREVIEW_LIBS[url.pathname.slice(13)];
         if (!lib) return new Response("Not Found", { status: 404 });
         return new Response(lib, { headers: { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=86400" } });
+      }
+      if (req.method === "GET" && (url.pathname === "/favicon.ico" || url.pathname === "/favicon.png")) {
+        return new Response(FAVICON_PNG, { headers: { "content-type": "image/png", "cache-control": "public, max-age=604800" } });
       }
       if (req.method === "POST" && url.pathname === "/login") return await handleLogin(req);
       if (req.method === "POST" && url.pathname === "/logout") return handleLogout();
