@@ -60,6 +60,16 @@ await sql`
 `;
 // 分享密码：每个文件单独设，在文件卡片上改；存明文方便点小眼睛查看（旧版存的哈希也认）
 await sql`ALTER TABLE file_meta ADD COLUMN IF NOT EXISTS password TEXT`;
+// 文字分享：一段文字生成链接+二维码，手机扫码就能看
+await sql`
+  CREATE TABLE IF NOT EXISTS text_notes (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    password TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )
+`;
 
 function hashPassword(pw: string): string {
   return new Bun.CryptoHasher("sha256").update(pw).digest("hex");
@@ -132,6 +142,7 @@ async function listFiles(): Promise<FileRow[]> {
 async function renderHome(url?: URL): Promise<Response> {
   const pwErr = url?.searchParams.has("pwerr") ?? false;
   const files = await listFiles();
+  const notes = (await sql`SELECT id, title, content, password, created_at FROM text_notes ORDER BY created_at DESC`) as {id:string;title:string;content:string;password:string|null;created_at:string}[];
   const total = files.reduce((s, f) => s + Number(f.size), 0);
   // 每个方块约 500MB，最多 20 格（约 10GB），只做视觉参考
   const blocks = Math.min(20, Math.round(total / (500 * 1024 * 1024)));
@@ -166,6 +177,21 @@ async function renderHome(url?: URL): Promise<Response> {
       </div>`;
     })
     .join("");
+  const noteCards = notes.map((n) => `<div class="card">
+        <div class="tag doc">[TXT]</div>
+        <div class="meta">
+          <div class="fname" title="${esc(n.title || n.content.slice(0,40))}">${esc(n.title || n.content.slice(0,40))}</div>
+          <div class="fsub">${n.content.length} 字 · ${new Date(n.created_at).toLocaleString("zh-CN", { hour12: false })}${n.password ? " · 🔒 密码保护" : ""}</div>
+        </div>
+        <div class="actions">
+          <button class="btn primary" onclick="copyTextLink('${n.id}')">复制链接</button>
+          <button class="btn" onclick="showQr('${n.id}')">二维码</button>
+          <a href="/t/${n.id}" target="_blank"><button class="btn">打开</button></a>
+          <form method="post" action="/text-delete/${n.id}" style="display:inline" onsubmit="return confirm('删除这段文字？')">
+            <button class="btn danger" type="submit">删除</button>
+          </form>
+        </div>
+      </div>`).join("");
   const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -326,6 +352,17 @@ ${FAVICON_LINK}
       </div>
       ${pwErr ? `<div class="pwrow" style="color:var(--red)">[ERROR] 当前密码不对，没改成</div>` : ""}
 
+      <div class="pwrow" style="flex-direction:column;align-items:stretch;gap:8px">
+        <span>[TEXT] 文字分享：输入文字生成链接和二维码，手机扫码就能看</span>
+        <input id="note-title" placeholder="标题（可选）">
+        <textarea id="note-content" rows="4" placeholder="在这里输入要分享的文字…" style="background:#04070b;border:1px solid var(--line);border-radius:6px;color:var(--text);padding:9px 10px;font:inherit;outline:none;resize:vertical"></textarea>
+        <div style="display:flex;gap:8px">
+          <input id="note-pw" type="password" placeholder="访问密码（可选）" style="flex:1">
+          <button class="btn primary" onclick="createNote()">生成分享</button>
+        </div>
+        <div id="note-result" style="display:none;text-align:center"></div>
+      </div>
+      ${notes.length ? `<div class="list-title">ls ./texts — 共 ${notes.length} 段文字</div>${noteCards}` : ""}
       <div id="progress">
         <div class="pname" id="pname"></div>
         <div id="pfill-wrap"><div id="pfill"></div></div>
@@ -478,6 +515,26 @@ ${FAVICON_LINK}
   function closePreview() {
     document.getElementById('preview').style.display = 'none';
     document.getElementById('pv-body').innerHTML = '';
+  }
+  function copyTextLink(id) {
+    navigator.clipboard.writeText(location.origin + '/t/' + id).then(() => showToast('[OK] 文字链接已复制'));
+  }
+  function showQr(id) {
+    const url = location.origin + '/t/' + id;
+    const box = document.getElementById('note-result');
+    box.style.display = 'block';
+    box.innerHTML = '<img alt="二维码" style="background:#fff;padding:8px;border-radius:8px" src="https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(url) + '"><div style="margin-top:6px;word-break:break-all">' + url + '</div>';
+    box.scrollIntoView({behavior:'smooth'});
+  }
+  async function createNote() {
+    const content = document.getElementById('note-content').value.trim();
+    if (!content) { showToast('[ERROR] 先输入文字'); return; }
+    const r = await fetch('/text', { method:'POST', headers:{'content-type':'application/json'}, body: JSON.stringify({ title: document.getElementById('note-title').value.trim(), content, password: document.getElementById('note-pw').value }) });
+    if (!r.ok) { showToast('[ERROR] 生成失败'); return; }
+    const { id } = await r.json();
+    showToast('[OK] 已生成，扫码就能看');
+    showQr(id);
+    setTimeout(() => location.reload(), 4000);
   }
   document.getElementById('preview').addEventListener('click', (e) => { if (e.target.id === 'preview') closePreview(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
@@ -791,6 +848,28 @@ ${FAVICON_LINK}
   return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
 }
 
+async function handleCreateNote(req: Request): Promise<Response> {
+  const body = (await req.json().catch(() => ({}))) as { title?: string; content?: string; password?: string };
+  const content = (body.content ?? "").trim();
+  if (!content) return Response.json({ error: "文字不能为空" }, { status: 400 });
+  if (content.length > 100000) return Response.json({ error: "文字太长" }, { status: 400 });
+  const id = newId();
+  await sql`INSERT INTO text_notes (id, title, content, password) VALUES (${id}, ${(body.title ?? "").slice(0,200)}, ${content}, ${body.password ? body.password : null})`;
+  return Response.json({ id });
+}
+async function renderNotePage(id: string, req: Request): Promise<Response> {
+  const rows = (await sql`SELECT id, title, content, password, created_at FROM text_notes WHERE id = ${id}`) as {id:string;title:string;content:string;password:string|null;created_at:string}[];
+  if (!rows.length) return new Response("文字不存在或已删除", { status: 404 });
+  const n = rows[0]!;
+  const url = new URL(req.url);
+  const pw = url.searchParams.get("pw") ?? "";
+  if (n.password && pw !== n.password) {
+    const wrong = url.searchParams.has("pw");
+    return new Response(`<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${FAVICON_LINK}<title>文字分享 · 密码保护</title><style>body{font-family:system-ui,sans-serif;background:#05080d;color:#c9e7d4;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.box{text-align:center;padding:24px}input{padding:10px;border-radius:8px;border:1px solid #1c2b3a;background:#0a0f16;color:#c9e7d4}button{padding:10px 18px;border-radius:8px;border:1px solid #00ff9d;background:transparent;color:#00ff9d;cursor:pointer}</style></head><body><div class="box"><h2>🔒 这段文字有密码</h2>${wrong ? '<p style="color:#ff3860">密码不对</p>' : ""}<form method="get"><input name="pw" type="password" placeholder="访问密码" autofocus> <button>打开</button></form></div></body></html>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+  }
+  const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${FAVICON_LINK}<title>${esc(n.title || "文字分享")}</title><style>body{font-family:system-ui,"PingFang SC","Microsoft YaHei",sans-serif;background:#05080d;color:#e6f5ec;margin:0;padding:20px}.wrap{max-width:760px;margin:0 auto}h1{font-size:22px;color:#00ff9d;word-break:break-word}.meta{color:#5f7a8c;font-size:13px;margin-bottom:16px}pre{white-space:pre-wrap;word-break:break-word;background:#0a0f16;border:1px solid #1c2b3a;border-radius:10px;padding:18px;font-size:16px;line-height:1.8;font-family:inherit}button{padding:10px 20px;border-radius:8px;border:1px solid #00ff9d;background:rgba(0,255,157,.08);color:#00ff9d;cursor:pointer;font-size:15px}</style></head><body><div class="wrap"><h1>${esc(n.title || "文字分享")}</h1><div class="meta">${new Date(n.created_at).toLocaleString("zh-CN", { hour12: false })} · ${n.content.length} 字</div><pre id="c">${esc(n.content)}</pre><button onclick="navigator.clipboard.writeText(document.getElementById('c').textContent).then(()=>this.textContent='已复制 ✓')">一键复制全文</button></div></body></html>`;
+  return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
+}
 async function handleDownload(id: string, req: Request, inline: boolean): Promise<Response> {
   const rows = (await sql`SELECT name, mime, size, created_at, password FROM file_meta WHERE id = ${id}`) as {
     name: string;
@@ -901,6 +980,13 @@ Bun.serve({
       if (req.method === "POST" && url.pathname === "/upload-url") return isAuthed(req) ? await handleUploadUrl(req) : Response.json({ error: "需要先登录" }, { status: 401 });
       if (req.method === "POST" && url.pathname === "/complete") return isAuthed(req) ? await handleComplete(req) : Response.json({ error: "需要先登录" }, { status: 401 });
       if (req.method === "POST" && url.pathname.startsWith("/set-file-password/")) return await handleSetFilePassword(url.pathname.slice(19), req);
+      if (req.method === "POST" && url.pathname === "/text") return isAuthed(req) ? await handleCreateNote(req) : Response.json({ error: "需要先登录" }, { status: 401 });
+      if (req.method === "GET" && url.pathname.startsWith("/t/")) return await renderNotePage(url.pathname.slice(3), req);
+      if (req.method === "POST" && url.pathname.startsWith("/text-delete/")) {
+        if (!isAuthed(req)) return new Response("需要先登录", { status: 401 });
+        await sql`DELETE FROM text_notes WHERE id = ${url.pathname.slice(13)}`;
+        return Response.redirect(new URL("/", req.url), 303);
+      }
       if (req.method === "POST" && url.pathname.startsWith("/unlock/")) return await handleUnlock(url.pathname.slice(8), req);
       if (req.method === "GET" && url.pathname.startsWith("/f/")) return await handleDownload(url.pathname.slice(3), req, false);
       if (req.method === "GET" && url.pathname.startsWith("/view/")) return await handleDownload(url.pathname.slice(6), req, true);
